@@ -151,6 +151,12 @@ class SetupActivity : Activity() {
                 .show()
         }
         layout.addView(layoutButton)
+
+        val logButton = Button(this).apply {
+            text = "🧾 Log keyboard (untuk cek masalah)"
+            setOnClickListener { startActivity(Intent(this@SetupActivity, LogActivity::class.java)) }
+        }
+        layout.addView(logButton)
         layout.addView(TextView(this).apply {
             text = "Ganti cepat saat mengetik: ketuk tombol 5▦ / 6▦ / QW di bar ✨. " +
                 "Pilihan itu diingat terpisah untuk HP biasa, layar pendek, dan layar lebar."

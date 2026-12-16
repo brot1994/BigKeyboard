@@ -121,7 +121,81 @@ class BigKeyboardIME : InputMethodService(), KeyboardView.OnKeyboardActionListen
         collapseChip?.text = if (c) "▲" else "▼"
     }
 
+    // ================= Log kejadian =================
+    private fun namaApp(info: EditorInfo?) = info?.packageName ?: "?"
+    private fun ms(t0: Long) = android.os.SystemClock.uptimeMillis() - t0
+
+    override fun onCreate() {
+        super.onCreate()
+        KeyLog.init(this)
+        KeyLog.pasangPenangkapCrash()
+        val pm = getSystemService(POWER_SERVICE) as android.os.PowerManager
+        val hemat = if (pm.isIgnoringBatteryOptimizations(packageName)) "tidak dibatasi" else "DIBATASI"
+        val bucket = if (Build.VERSION.SDK_INT >= 28) {
+            val um = getSystemService(USAGE_STATS_SERVICE) as android.app.usage.UsageStatsManager
+            when (val b = um.appStandbyBucket) { 5 -> "exempted"; 10 -> "active"; 20 -> "working_set"; 30 -> "frequent"; 40 -> "rare"; 45 -> "restricted"; else -> b.toString() }
+        } else "-"
+        val c = resources.configuration
+        KeyLog.d("=== keyboard DIHIDUPKAN (proses baru) · baterai: $hemat · standby: $bucket · layar ${c.screenWidthDp}×${c.screenHeightDp} dp · versi ${runCatching { packageManager.getPackageInfo(packageName, 0).versionCode }.getOrDefault(0)}")
+    }
+
+    override fun onBindInput() {
+        super.onBindInput()
+        KeyLog.d("bind: terhubung ke ${currentInputBinding?.uid ?: "?"}")
+    }
+
+    override fun onStartInput(attribute: EditorInfo?, restarting: Boolean) {
+        super.onStartInput(attribute, restarting)
+        KeyLog.d("startInput: ${namaApp(attribute)} · tipe 0x${Integer.toHexString(attribute?.inputType ?: 0)}" + if (restarting) " · restart" else "")
+    }
+
+    override fun onShowInputRequested(flags: Int, configChange: Boolean): Boolean {
+        val r = super.onShowInputRequested(flags, configChange)
+        KeyLog.d("diminta TAMPIL oleh ${namaApp(currentInputEditorInfo)} · flags=$flags · jawab=${if (r) "ya" else "TIDAK"}")
+        return r
+    }
+
+    override fun onEvaluateInputViewShown(): Boolean {
+        val r = super.onEvaluateInputViewShown()
+        if (!r) KeyLog.d("Android menilai keyboard TIDAK perlu tampil (mis. ada keyboard fisik)")
+        return r
+    }
+
+    override fun onWindowShown() {
+        super.onWindowShown()
+        KeyLog.d("✔ keyboard TAMPIL di layar")
+        KeyLog.mulaiPengawas()
+    }
+
+    override fun onWindowHidden() {
+        super.onWindowHidden()
+        KeyLog.d("keyboard disembunyikan")
+        KeyLog.hentikanPengawas()
+    }
+
+    override fun onFinishInput() {
+        super.onFinishInput()
+        KeyLog.d("finishInput")
+    }
+
+    override fun onUnbindInput() {
+        super.onUnbindInput()
+        KeyLog.d("unbind")
+    }
+
+    override fun onConfigurationChanged(newConfig: android.content.res.Configuration) {
+        KeyLog.d("layar berubah → ${newConfig.screenWidthDp}×${newConfig.screenHeightDp} dp")
+        super.onConfigurationChanged(newConfig)
+    }
+
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        if (level >= 40) KeyLog.d("HP minta hemat memori (level $level) — keyboard bisa ditutup sistem")
+    }
+
     override fun onCreateInputView(): View {
+        val t0 = android.os.SystemClock.uptimeMillis()
+        KeyLog.d("membuat tampilan keyboard…")
         return try {
             keyboardView = layoutInflater.inflate(R.layout.keyboard_view, null) as KeyboardView
             // Ukuran layar bisa berubah (Fold dilipat/dibuka) -> buat ulang susunan.
@@ -138,8 +212,9 @@ class BigKeyboardIME : InputMethodService(), KeyboardView.OnKeyboardActionListen
                 setBackgroundColor(0xFF0d0d0d.toInt())
                 addView(buildSuggestionBar())
                 addView(keyboardView)
-            }
+            }.also { KeyLog.d("tampilan keyboard dibuat (${ms(t0)} ms, layout ${susunan.label})") }
         } catch (e: Throwable) {
+            KeyLog.d("!!! GAGAL membuat tampilan: ${e.javaClass.simpleName}: ${e.message}")
             // Kalau ada error, tampilkan pesannya di layar (bukan diam/blank)
             // supaya gampang di-screenshot dan dilacak penyebabnya.
             Log.e("BigKeyboardIME", "Gagal membuat input view", e)
@@ -153,7 +228,18 @@ class BigKeyboardIME : InputMethodService(), KeyboardView.OnKeyboardActionListen
     }
 
     override fun onStartInputView(info: EditorInfo?, restarting: Boolean) {
+        val t0 = android.os.SystemClock.uptimeMillis()
         super.onStartInputView(info, restarting)
+        try {
+            mulaiTampil(info)
+        } catch (e: Throwable) {
+            KeyLog.d("!!! ERROR saat membuka keyboard: ${e.javaClass.simpleName}: ${e.message}\n" +
+                e.stackTraceToString().take(1500))
+        }
+        KeyLog.d("startInputView: ${namaApp(info)} siap (${ms(t0)} ms)" + if (restarting) " · restart" else "")
+    }
+
+    private fun mulaiTampil(info: EditorInfo?) {
         currentPage = PageMode.LETTERS
         isShifted = false
         isCapsLocked = false
@@ -179,12 +265,15 @@ class BigKeyboardIME : InputMethodService(), KeyboardView.OnKeyboardActionListen
 
     override fun onFinishInputView(finishingInput: Boolean) {
         super.onFinishInputView(finishingInput)
+        KeyLog.d("finishInputView")
         handler.removeCallbacks(saranRunnable)
         // Keyboard ditutup / pindah field -> hentikan sesi dengar kalau masih aktif.
         stopListeningAndReset()
     }
 
     override fun onDestroy() {
+        KeyLog.d("=== keyboard DIMATIKAN (onDestroy)")
+        KeyLog.hentikanPengawas()
         super.onDestroy()
         speechRecognizer?.destroy()
         speechRecognizer = null
@@ -307,6 +396,14 @@ class BigKeyboardIME : InputMethodService(), KeyboardView.OnKeyboardActionListen
 
     /** Ambil teks sebelum & sesudah kursor dengan sesedikit mungkin panggilan ke aplikasi. */
     private fun bacaSekitarKursor() {
+        val t0 = android.os.SystemClock.uptimeMillis()
+        try { bacaSekitarKursorInti() } finally {
+            val d = ms(t0)
+            if (d > 150) KeyLog.d("⚠ membaca teks dari ${namaApp(currentInputEditorInfo)} lambat: $d ms")
+        }
+    }
+
+    private fun bacaSekitarKursorInti() {
         val ic = currentInputConnection
         if (ic == null) { textBefore = ""; textAfter = ""; return }
         if (Build.VERSION.SDK_INT >= 31) {
