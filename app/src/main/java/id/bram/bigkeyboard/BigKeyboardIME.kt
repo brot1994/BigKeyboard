@@ -5,6 +5,7 @@ import android.content.pm.PackageManager
 import android.inputmethodservice.InputMethodService
 import android.inputmethodservice.Keyboard
 import android.inputmethodservice.KeyboardView
+import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -64,6 +65,10 @@ class BigKeyboardIME : InputMethodService(), KeyboardView.OnKeyboardActionListen
         private const val KEYCODE_MIC = -20
         private const val DOUBLE_TAP_MS = 350L
         private const val LONG_PRESS_DELETE_MS = 1500L
+        private const val START_DELAY_MS = 250L   // tunggu keyboard tampil dulu
+        private const val TYPE_DELAY_MS = 80L     // gabungkan ketikan beruntun
+        private const val BEFORE_LEN = 120
+        private const val AFTER_LEN = 30
         private const val MIC_LABEL_IDLE = "🎤"      // 🎤
         private const val MIC_LABEL_LISTENING = "⏹"        // ⏹
     }
@@ -157,15 +162,24 @@ class BigKeyboardIME : InputMethodService(), KeyboardView.OnKeyboardActionListen
         setCollapsed(false)
         keyboardView.keyboard = lettersKeyboard
         updateShiftVisual()
-        // Muat ulang kamus (mungkin baru diubah di halaman pengaturan).
-        teksKeren = TextKerenStore.load(this)
+        // Muat ulang kamus hanya kalau memang diubah di halaman pengaturan.
+        val rev = TextKerenStore.rev(this)
+        if (rev != teksKerenRev) {
+            teksKeren = TextKerenStore.load(this)
+            teksKerenRev = rev
+        }
         lastReplacement = null
         lastSuggestKey = "\u0000"
-        updateSuggestions()
+        textBefore = ""
+        textAfter = ""
+        // Baca teks dari aplikasi SETELAH keyboard tampil, bukan saat sedang dibuka.
+        // Membaca saat dibuka bisa menunggu aplikasi yang sedang sibuk -> keyboard telat/tidak muncul.
+        jadwalkanSaran(START_DELAY_MS)
     }
 
     override fun onFinishInputView(finishingInput: Boolean) {
         super.onFinishInputView(finishingInput)
+        handler.removeCallbacks(saranRunnable)
         // Keyboard ditutup / pindah field -> hentikan sesi dengar kalau masih aktif.
         stopListeningAndReset()
     }
@@ -279,23 +293,54 @@ class BigKeyboardIME : InputMethodService(), KeyboardView.OnKeyboardActionListen
             setOnClickListener { onTap() }
         }
 
-    /** Kata yang sedang diketik (huruf/angka tepat sebelum kursor). */
-    private fun currentWord(): String {
-        val before = currentInputConnection?.getTextBeforeCursor(40, 0)?.toString() ?: return ""
+    // Teks di sekitar kursor, dibaca sekali per pembaruan bar.
+    private var textBefore = ""
+    private var textAfter = ""
+    private var teksKerenRev = -1
+    private val saranRunnable = Runnable { updateSuggestions() }
+
+    /** Tunda pembaruan bar; ketikan beruntun cukup dibaca sekali. */
+    private fun jadwalkanSaran(delayMs: Long = TYPE_DELAY_MS) {
+        handler.removeCallbacks(saranRunnable)
+        handler.postDelayed(saranRunnable, delayMs)
+    }
+
+    /** Ambil teks sebelum & sesudah kursor dengan sesedikit mungkin panggilan ke aplikasi. */
+    private fun bacaSekitarKursor() {
+        val ic = currentInputConnection
+        if (ic == null) { textBefore = ""; textAfter = ""; return }
+        if (Build.VERSION.SDK_INT >= 31) {
+            val st = ic.getSurroundingText(BEFORE_LEN, AFTER_LEN, 0)
+            if (st != null && st.selectionStart >= 0 && st.selectionEnd >= st.selectionStart) {
+                val t = st.text
+                textBefore = t.subSequence(0, st.selectionStart.coerceAtMost(t.length)).toString()
+                textAfter = t.subSequence(st.selectionEnd.coerceAtMost(t.length), t.length).toString()
+                return
+            }
+        }
+        textBefore = ic.getTextBeforeCursor(BEFORE_LEN, 0)?.toString().orEmpty()
+        textAfter = ic.getTextAfterCursor(AFTER_LEN, 0)?.toString().orEmpty()
+    }
+
+    private fun kataDari(before: String): String {
         var i = before.length
         while (i > 0 && before[i - 1].isLetterOrDigit()) i--
         return before.substring(i)
     }
 
+    /** Kata yang sedang diketik, dibaca langsung (dipakai saat tombol saran diketuk). */
+    private fun currentWord(): String =
+        kataDari(currentInputConnection?.getTextBeforeCursor(40, 0)?.toString() ?: "")
+
     private fun updateSuggestions() {
+        handler.removeCallbacks(saranRunnable)
         val row = suggestionRow ?: return
-        val word = currentWord()
+        bacaSekitarKursor()
+        val word = kataDari(textBefore)
         val key = word.lowercase()
 
         // Tombol batal: tampil selama teks keren yang baru disisipkan masih tepat sebelum kursor.
-        val undo = lastReplacement?.takeIf { (inserted, _) ->
-            currentInputConnection?.getTextBeforeCursor(inserted.length, 0)?.toString() == inserted
-        }
+        val undo = lastReplacement?.takeIf { (inserted, _) -> textBefore.endsWith(inserted) }
         if (undo == null) lastReplacement = null
 
         if (undo != null) {
@@ -365,9 +410,8 @@ class BigKeyboardIME : InputMethodService(), KeyboardView.OnKeyboardActionListen
     /** Potongan teks di sekitar kursor, ditampilkan di bar atas keyboard. */
     private fun previewText(): CharSequence {
         if (isPasswordField()) return "•••••"
-        val ic = currentInputConnection ?: return ""
-        val before = ic.getTextBeforeCursor(80, 0)?.toString().orEmpty().replace('\n', ' ')
-        val after = ic.getTextAfterCursor(30, 0)?.toString().orEmpty().replace('\n', ' ')
+        val before = textBefore.takeLast(80).replace('\n', ' ')
+        val after = textAfter.replace('\n', ' ')
         if (before.isEmpty() && after.isEmpty()) return ""
         return android.text.SpannableStringBuilder().apply {
             append(before)
@@ -418,7 +462,7 @@ class BigKeyboardIME : InputMethodService(), KeyboardView.OnKeyboardActionListen
         candidatesStart: Int, candidatesEnd: Int
     ) {
         super.onUpdateSelection(oldSelStart, oldSelEnd, newSelStart, newSelEnd, candidatesStart, candidatesEnd)
-        updateSuggestions()
+        jadwalkanSaran()
     }
 
     // --- Voice typing (mic) ---

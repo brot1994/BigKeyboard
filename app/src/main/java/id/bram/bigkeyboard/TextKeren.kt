@@ -59,11 +59,18 @@ object TextKerenStore {
         return list
     }
 
+    private const val KEY_REV = "rev"
+
+    /** Nomor revisi: naik setiap kali kamus disimpan, supaya keyboard tahu kapan perlu memuat ulang. */
+    fun rev(context: Context): Int =
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getInt(KEY_REV, 0)
+
     fun save(context: Context, list: List<TeksKeren>) {
         val arr = JSONArray()
         list.forEach { arr.put(JSONObject().put("k", it.singkatan).put("v", it.teks)) }
-        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-            .edit().putString(KEY, arr.toString()).apply()
+        val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        prefs.edit().putString(KEY, arr.toString())
+            .putInt(KEY_REV, prefs.getInt(KEY_REV, 0) + 1).apply()
     }
 }
 
