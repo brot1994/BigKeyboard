@@ -201,16 +201,78 @@ class BigKeyboardIME : InputMethodService(), KeyboardView.OnKeyboardActionListen
         return r
     }
 
+    // --- Cek: keyboard dinyatakan tampil, tapi benar-benar terlihat atau tidak? ---
+    private var rootInput: View? = null
+    @Volatile private var menungguGambar = false
+    private var waktuTampil = 0L
+    private var sudahBuatUlang = false
+
+    private fun infoTampilan(): Pair<Boolean, String> {
+        val v = rootInput ?: return false to "tampilan belum ada"
+        val loc = IntArray(2)
+        v.getLocationOnScreen(loc)
+        val r = android.graphics.Rect()
+        val terlihat = v.getGlobalVisibleRect(r)
+        val decor = window?.window?.decorView
+        val dm = resources.displayMetrics
+        val ok = v.isAttachedToWindow && v.isShown && terlihat && v.height > 0 &&
+            loc[1] < dm.heightPixels && (decor?.alpha ?: 1f) > 0.05f
+        val teks = "menempel=${v.isAttachedToWindow} shown=${v.isShown} ukuran=${v.width}×${v.height}px " +
+            "posisi=${loc[0]},${loc[1]} area-terlihat=${if (terlihat) r.toShortString() else "TIDAK ADA"} " +
+            "jendela=${decor?.width}×${decor?.height} alpha=${decor?.alpha} " +
+            "layar#${v.display?.displayId ?: "?"} ${dm.widthPixels}×${dm.heightPixels}px (${resources.configuration.screenWidthDp}×${resources.configuration.screenHeightDp} dp)"
+        return ok to teks
+    }
+
+    private val cekTerlihat = Runnable {
+        if (!isInputViewShown) return@Runnable
+        val (ok, teks) = infoTampilan()
+        if (ok) {
+            KeyLog.d("👁 keyboard terlihat · $teks")
+        } else {
+            KeyLog.d("⚠ keyboard DINYATAKAN tampil tapi TIDAK TERLIHAT · $teks")
+            if (!sudahBuatUlang) {
+                sudahBuatUlang = true
+                KeyLog.d("↻ membuat ulang tampilan keyboard…")
+                try {
+                    setInputView(onCreateInputView())
+                    mulaiTampil(currentInputEditorInfo)
+                    handler.postDelayed(cekTerlihatUlang, 400)
+                } catch (e: Throwable) {
+                    KeyLog.d("!!! gagal membuat ulang: ${e.javaClass.simpleName}: ${e.message}")
+                }
+            }
+        }
+    }
+
+    private val cekTerlihatUlang = Runnable {
+        if (!isInputViewShown) return@Runnable
+        val (ok, teks) = infoTampilan()
+        KeyLog.d((if (ok) "👁 setelah dibuat ulang: terlihat · " else "⚠ setelah dibuat ulang: MASIH tidak terlihat · ") + teks)
+    }
+
     override fun onWindowShown() {
         super.onWindowShown()
-        KeyLog.d("✔ keyboard TAMPIL di layar")
+        waktuTampil = now()
+        menungguGambar = true
+        sudahBuatUlang = false
+        rootInput?.invalidate()
+        KeyLog.d("✔ keyboard TAMPIL di layar (menurut Android)")
         KeyLog.mulaiPengawas()
+        handler.removeCallbacks(cekTerlihat)
+        handler.postDelayed(cekTerlihat, 350)
     }
 
     override fun onWindowHidden() {
         super.onWindowHidden()
         KeyLog.d("keyboard disembunyikan")
         KeyLog.hentikanPengawas()
+        handler.removeCallbacks(cekTerlihat)
+        handler.removeCallbacks(cekTerlihatUlang)
+        if (menungguGambar) {
+            menungguGambar = false
+            KeyLog.d("⚠ keyboard disembunyikan SEBELUM sempat digambar (${now() - waktuTampil} ms)")
+        }
         // Pola dari log WA: fokus pindah sekejap ke bagian lain lalu balik ke kolom ketik,
         // dan Android menutup keyboard padahal kolom ketik sedang aktif. Munculkan lagi.
         val t = now()
@@ -271,7 +333,18 @@ class BigKeyboardIME : InputMethodService(), KeyboardView.OnKeyboardActionListen
                 setBackgroundColor(0xFF0d0d0d.toInt())
                 addView(buildSuggestionBar())
                 addView(keyboardView)
-            }.also { KeyLog.d("tampilan keyboard dibuat (${ms(t0)} ms, layout ${susunan.label})") }
+            }.also { root ->
+                rootInput = root
+                // Catat kapan tampilan benar-benar digambar ke layar.
+                root.viewTreeObserver.addOnDrawListener {
+                    if (menungguGambar) {
+                        menungguGambar = false
+                        val d = now() - waktuTampil
+                        handler.post { KeyLog.d("🖌 keyboard digambar ${d} ms setelah tampil") }
+                    }
+                }
+                KeyLog.d("tampilan keyboard dibuat (${ms(t0)} ms, layout ${susunan.label})")
+            }
         } catch (e: Throwable) {
             KeyLog.d("!!! GAGAL membuat tampilan: ${e.javaClass.simpleName}: ${e.message}")
             // Kalau ada error, tampilkan pesannya di layar (bukan diam/blank)
