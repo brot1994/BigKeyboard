@@ -563,6 +563,16 @@ class BigKeyboardIME : InputMethodService(), KeyboardView.OnKeyboardActionListen
         kataDari(currentInputConnection?.getTextBeforeCursor(40, 0)?.toString() ?: "")
 
     private fun updateSuggestions() {
+        try {
+            updateSuggestionsInti()
+        } catch (e: Throwable) {
+            KeyLog.d("!!! error di bar ✨ (keyboard tetap jalan): ${e.javaClass.simpleName}: ${e.message}")
+            lastSuggestKey = "\u0000"
+            try { suggestionRow?.removeAllViews() } catch (_: Throwable) { }
+        }
+    }
+
+    private fun updateSuggestionsInti() {
         handler.removeCallbacks(saranRunnable)
         val row = suggestionRow ?: return
         bacaSekitarKursor()
@@ -605,6 +615,9 @@ class BigKeyboardIME : InputMethodService(), KeyboardView.OnKeyboardActionListen
         if (lastSuggestKey != "preview") {
             lastSuggestKey = "preview"
             row.removeAllViews()
+            // Setelah layar diputar/Fold dibuka, tampilan keyboard dibuat ulang dan bar-nya baru,
+            // tapi teks pratinjau masih menempel di bar lama -> lepas dulu (penyebab crash 17/12).
+            (previewView.parent as? ViewGroup)?.removeView(previewView)
             row.addView(previewView)
         }
         previewView.text = previewText()
