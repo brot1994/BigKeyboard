@@ -154,6 +154,27 @@ class BigKeyboardIME : InputMethodService(), KeyboardView.OnKeyboardActionListen
     private fun kolomKetik(info: EditorInfo?) =
         info != null && (info.inputType and android.text.InputType.TYPE_MASK_CLASS) != 0
 
+    /**
+     * Dipanggil Android saat Om mengetuk kolom ketik. Dari log WA: ketukan pertama kadang
+     * hanya membuat kolom aktif tanpa "minta tampil" ke keyboard. Kalau begitu, munculkan sendiri.
+     */
+    @Deprecated("masih dipanggil sebagian aplikasi")
+    override fun onViewClicked(focusChanged: Boolean) {
+        @Suppress("DEPRECATION")
+        super.onViewClicked(focusChanged)
+        val tampil = isInputViewShown
+        KeyLog.d("Om mengetuk kolom ketik" + (if (focusChanged) " (baru aktif)" else "") +
+            if (tampil) " · keyboard sudah tampil" else " · keyboard belum tampil")
+        if (!tampil && kolomKetik(currentInputEditorInfo) && Build.VERSION.SDK_INT >= 28) {
+            handler.postDelayed({
+                if (!isInputViewShown && kolomKetik(currentInputEditorInfo)) {
+                    KeyLog.d("↻ ketukan tidak diteruskan aplikasi → keyboard dimunculkan sendiri")
+                    requestShowSelf(0)
+                }
+            }, 250)
+        }
+    }
+
     override fun onKeyDown(keyCode: Int, event: KeyEvent?): Boolean {
         if (keyCode == KeyEvent.KEYCODE_BACK && isInputViewShown) {
             waktuTombolKembali = now()
