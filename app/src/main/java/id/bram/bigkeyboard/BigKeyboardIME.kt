@@ -144,8 +144,27 @@ class BigKeyboardIME : InputMethodService(), KeyboardView.OnKeyboardActionListen
         KeyLog.d("bind: terhubung ke ${currentInputBinding?.uid ?: "?"}")
     }
 
+    // --- Pemulih: keyboard tertutup sendiri karena fokus aplikasi "berkedip" ---
+    private var waktuFokusBukanTeks = 0L     // terakhir fokus pindah ke bagian yang bukan kolom ketik
+    private var waktuStartInputView = 0L     // terakhir keyboard disiapkan untuk kolom ketik
+    private var waktuTombolKembali = 0L      // terakhir Om menekan tombol/gesture kembali
+    private var waktuPemulihan = 0L
+
+    private fun now() = android.os.SystemClock.uptimeMillis()
+    private fun kolomKetik(info: EditorInfo?) =
+        info != null && (info.inputType and android.text.InputType.TYPE_MASK_CLASS) != 0
+
+    override fun onKeyDown(keyCode: Int, event: KeyEvent?): Boolean {
+        if (keyCode == KeyEvent.KEYCODE_BACK && isInputViewShown) {
+            waktuTombolKembali = now()
+            KeyLog.d("tombol KEMBALI ditekan (keyboard ditutup oleh Om)")
+        }
+        return super.onKeyDown(keyCode, event)
+    }
+
     override fun onStartInput(attribute: EditorInfo?, restarting: Boolean) {
         super.onStartInput(attribute, restarting)
+        if (!kolomKetik(attribute)) waktuFokusBukanTeks = now()
         KeyLog.d("startInput: ${namaApp(attribute)} · tipe 0x${Integer.toHexString(attribute?.inputType ?: 0)}" + if (restarting) " · restart" else "")
     }
 
@@ -171,6 +190,25 @@ class BigKeyboardIME : InputMethodService(), KeyboardView.OnKeyboardActionListen
         super.onWindowHidden()
         KeyLog.d("keyboard disembunyikan")
         KeyLog.hentikanPengawas()
+        // Pola dari log WA: fokus pindah sekejap ke bagian lain lalu balik ke kolom ketik,
+        // dan Android menutup keyboard padahal kolom ketik sedang aktif. Munculkan lagi.
+        val t = now()
+        val info = currentInputEditorInfo
+        if (kolomKetik(info) &&
+            t - waktuStartInputView < 400 &&
+            t - waktuFokusBukanTeks < 800 &&
+            t - waktuTombolKembali > 1500 &&
+            t - waktuPemulihan > 2000 &&
+            Build.VERSION.SDK_INT >= 28
+        ) {
+            waktuPemulihan = t
+            handler.postDelayed({
+                if (!isInputViewShown && kolomKetik(currentInputEditorInfo)) {
+                    KeyLog.d("↻ keyboard dimunculkan lagi otomatis (tertutup karena fokus ${namaApp(info)} berkedip)")
+                    requestShowSelf(0)
+                }
+            }, 60)
+        }
     }
 
     override fun onFinishInput() {
@@ -236,6 +274,7 @@ class BigKeyboardIME : InputMethodService(), KeyboardView.OnKeyboardActionListen
             KeyLog.d("!!! ERROR saat membuka keyboard: ${e.javaClass.simpleName}: ${e.message}\n" +
                 e.stackTraceToString().take(1500))
         }
+        if (kolomKetik(info)) waktuStartInputView = now()
         KeyLog.d("startInputView: ${namaApp(info)} siap (${ms(t0)} ms)" + if (restarting) " · restart" else "")
     }
 
@@ -265,7 +304,7 @@ class BigKeyboardIME : InputMethodService(), KeyboardView.OnKeyboardActionListen
 
     override fun onFinishInputView(finishingInput: Boolean) {
         super.onFinishInputView(finishingInput)
-        KeyLog.d("finishInputView")
+        KeyLog.d("finishInputView" + if (finishingInput) " · kolom selesai" else "")
         handler.removeCallbacks(saranRunnable)
         // Keyboard ditutup / pindah field -> hentikan sesi dengar kalau masih aktif.
         stopListeningAndReset()
