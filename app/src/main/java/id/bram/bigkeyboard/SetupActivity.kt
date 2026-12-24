@@ -125,10 +125,11 @@ class SetupActivity : Activity() {
         layout.addView(teksKerenButton)
 
         val pilihan = listOf(
-            LayoutPilihan.AUTO to "Otomatis (5 kolom di HP, 6 kolom di layar pendek, QWERTY di layar lebar)",
+            LayoutPilihan.AUTO to "Otomatis (5 kolom di HP, 6 kolom di layar pendek, QWERTY di layar lebar, Tablet di tablet 10\")",
             Susunan.LIMA.name to "Selalu 5 kolom",
             Susunan.ENAM.name to "Selalu 6 kolom",
-            Susunan.QWERTY.name to "Selalu QWERTY"
+            Susunan.QWERTY.name to "Selalu QWERTY",
+            Susunan.TABLET.name to "Selalu Tablet (tegak: angka + QWERTY, mendatar: QWERTY + angka di kanan)"
         )
         fun labelLayout(): String {
             val m = LayoutPilihan.mode(this)
@@ -158,7 +159,7 @@ class SetupActivity : Activity() {
         }
         layout.addView(logButton)
         layout.addView(TextView(this).apply {
-            text = "Ganti cepat saat mengetik: ketuk tombol 5▦ / 6▦ / QW di bar ✨. " +
+            text = "Ganti cepat saat mengetik: ketuk tombol 5▦ / 6▦ / QW / T▦ di bar ✨. " +
                 "Pilihan itu diingat terpisah untuk HP biasa, layar pendek, dan layar lebar."
             textSize = 13f
             gravity = Gravity.CENTER

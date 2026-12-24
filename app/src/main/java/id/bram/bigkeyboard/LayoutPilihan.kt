@@ -7,9 +7,15 @@ import android.content.res.Configuration
 enum class Susunan(val label: String, val chip: String, val xml: Int) {
     LIMA("5 kolom", "5▦", R.xml.keyboard_layout),
     ENAM("6 kolom", "6▦", R.xml.keyboard_six),
-    QWERTY("QWERTY", "QW", R.xml.keyboard_qwerty);
+    QWERTY("QWERTY", "QW", R.xml.keyboard_qwerty),
+    TABLET("Tablet", "T▦", R.xml.keyboard_tablet_portrait);
 
     fun berikutnya(): Susunan = values()[(ordinal + 1) % values().size]
+
+    /** File susunan yang dipakai; mode Tablet beda antara tegak dan mendatar. */
+    fun xmlUntuk(config: Configuration): Int =
+        if (this == TABLET && config.orientation == Configuration.ORIENTATION_LANDSCAPE)
+            R.xml.keyboard_tablet_landscape else xml
 }
 
 object LayoutPilihan {
@@ -20,12 +26,14 @@ object LayoutPilihan {
 
     /** Kelompok ukuran layar, supaya pilihan di HP biasa & Fold dibuka diingat terpisah. */
     fun kelasLayar(config: Configuration): String = when {
+        config.smallestScreenWidthDp >= 720 -> "tablet"   // tablet ±10 inci
         config.screenWidthDp >= 600 -> "lebar"
         config.screenHeightDp < 800 -> "pendek"
         else -> "biasa"
     }
 
     fun otomatis(config: Configuration): Susunan = when (kelasLayar(config)) {
+        "tablet" -> Susunan.TABLET
         "lebar" -> Susunan.QWERTY
         "pendek" -> Susunan.ENAM
         else -> Susunan.LIMA

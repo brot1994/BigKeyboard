@@ -85,13 +85,13 @@ class BigKeyboardIME : InputMethodService(), KeyboardView.OnKeyboardActionListen
 
     // --- Susunan tombol (5 kolom / 6 kolom / QWERTY) & ciutkan ---
     private var susunan = Susunan.LIMA
-    private val keyboardCache = HashMap<Susunan, Keyboard>()
+    private val keyboardCache = HashMap<Int, Keyboard>()
     private var layoutChip: TextView? = null
     private var collapseChip: TextView? = null
     private var isCollapsed = false
 
     private fun keyboardUntuk(s: Susunan): Keyboard =
-        keyboardCache.getOrPut(s) { Keyboard(this, s.xml) }
+        s.xmlUntuk(resources.configuration).let { x -> keyboardCache.getOrPut(x) { Keyboard(this, x) } }
 
     /** Pasang susunan huruf sesuai pilihan untuk layar saat ini. */
     private fun terapkanSusunan(s: Susunan) {
